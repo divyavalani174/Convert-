@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>PDF to Tally XML — Free Converter</title>
+<style>
+  :root {
+    --ink: #1a1a1a;
+    --muted: #6b6b6b;
+    --accent: #1f6f50;
+    --accent-dark: #144d38;
+    --bg: #f7f6f2;
+    --card: #ffffff;
+    --border: #e2e0da;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  header {
+    padding: 28px 24px 8px;
+    text-align: center;
+  }
+  header h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  header p { color: var(--muted); margin: 0; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 24px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 20px;
+  }
+  .drop {
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    padding: 32px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .drop.drag { border-color: var(--accent); background: #eef7f1; }
+  .drop p { margin: 8px 0 0; color: var(--muted); }
+  .drop strong { color: var(--accent-dark); }
+  input[type=file] { display: none; }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+  .fields label { font-size: .85rem; color: var(--muted); display: block; margin-bottom: 4px; }
+  .fields input, .fields select {
+    width: 100%; padding: 9px 10px; border: 1px solid var(--border);
+    border-radius: 8px; font-size: .95rem;
+  }
+  .field-full { grid-column: 1 / -1; }
+  button.submit {
+    margin-top: 18px; width: 100%; padding: 12px;
+    background: var(--accent); color: #fff; border: none;
+    border-radius: 8px; font-size: 1rem; cursor: pointer;
+  }
+  button.submit:hover { background: var(--accent-dark); }
+  button.submit:disabled { opacity: .5; cursor: default; }
+  #status { margin-top: 14px; font-size: .9rem; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .85rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .warn { background: #fff8e6; border: 1px solid #f0e0a8; border-radius: 8px; padding: 10px 12px; font-size: .85rem; margin-top: 12px; }
+  .download-btn {
+    display: inline-block; margin-top: 14px; padding: 10px 18px;
+    background: var(--accent-dark); color: #fff; border-radius: 8px;
+    text-decoration: none; font-size: .95rem;
+  }
+  footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PDF → Tally XML</h1>
+  <p>Free, self-hosted. No subscription, no account.</p>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <form id="convertForm">
+      <div class="drop" id="drop">
+        <div id="dropLabel"><strong>Click to choose</strong> a bank statement PDF, or drag it here</div>
+        <p id="fileName"></p>
+        <input type="file" id="pdfInput" name="pdf" accept="application/pdf">
+      </div>
+
+      <div class="fields">
+        <div>
+          <label for="bank">Bank</label>
+          <select id="bank" name="bank">
+            {% for b in banks %}
+            <option value="{{ b }}">{{ b|upper }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="bank_ledger">Bank Ledger Name (in Tally)</label>
+          <input type="text" id="bank_ledger" name="bank_ledger" value="Bank Account">
+        </div>
+        <div>
+          <label for="company_name">Tally Company Name</label>
+          <input type="text" id="company_name" name="company_name" placeholder="e.g. Acme Traders">
+        </div>
+        <div>
+          <label for="suspense_ledger">Counter Ledger (for unclassified entries)</label>
+          <input type="text" id="suspense_ledger" name="suspense_ledger" value="Suspense">
+        </div>
+      </div>
+
+      <button type="submit" class="submit" id="submitBtn">Convert to Tally XML</button>
+    </form>
+    <div id="status"></div>
+    <div id="preview"></div>
+  </div>
+</div>
+
+<footer>Runs entirely on your own server — statements are deleted right after conversion.</footer>
+
+<script>
+const drop = document.getElementById('drop');
+const input = document.getElementById('pdfInput');
+const fileName = document.getElementById('fileName');
+const form = document.getElementById('convertForm');
+const status = document.getElementById('status');
+const preview = document.getElementById('preview');
+const submitBtn = document.getElementById('submitBtn');
+
+drop.addEventListener('click', () => input.click());
+input.addEventListener('change', () => {
+  if (input.files[0]) fileName.textContent = input.files[0].name;
+});
+['dragover','dragleave','drop'].forEach(evt => {
+  drop.addEventListener(evt, e => {
+    e.preventDefault();
+    drop.classList.toggle('drag', evt === 'dragover');
+  });
+});
+drop.addEventListener('drop', e => {
+  if (e.dataTransfer.files[0]) {
+    input.files = e.dataTransfer.files;
+    fileName.textContent = e.dataTransfer.files[0].name;
+  }
+});
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!input.files[0]) { status.textContent = 'Choose a PDF first.'; return; }
+
+  submitBtn.disabled = true;
+  status.textContent = 'Reading PDF and extracting transactions…';
+  preview.innerHTML = '';
+
+  const fd = new FormData(form);
+  try {
+    const res = await fetch('/convert', { method: 'POST', body: fd });
+    const data = await res.json();
+    submitBtn.disabled = false;
+
+    if (data.error) {
+      status.textContent = data.error;
+      if (data.warnings) {
+        preview.innerHTML = '<div class="warn">' + data.warnings.join('<br>') + '</div>';
+      }
+      return;
+    }
+
+    status.textContent = `Extracted ${data.count} transactions.`;
+
+    let html = '<table><tr><th>Date</th><th>Narration</th><th>Debit</th><th>Credit</th></tr>';
+    data.preview.forEach(t => {
+      html += `<tr><td>${t.date}</td><td>${t.narration}</td><td>${t.debit || ''}</td><td>${t.credit || ''}</td></tr>`;
+    });
+    html += '</table>';
+    if (data.count > data.preview.length) html += `<p style="color:#6b6b6b;font-size:.85rem">…and ${data.count - data.preview.length} more</p>`;
+    if (data.warnings && data.warnings.length) {
+      html += '<div class="warn">' + data.warnings.join('<br>') + '</div>';
+    }
+    html += `<a class="download-btn" href="/download/${data.job_id}">Download Tally XML</a>`;
+    preview.innerHTML = html;
+  } catch (err) {
+    submitBtn.disabled = false;
+    status.textContent = 'Something went wrong: ' + err;
+  }
+});
+</script>
+</body>
+</html>
